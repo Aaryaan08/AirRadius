@@ -15,8 +15,10 @@
         android:layout_gravity="top|center_horizontal"
         android:layout_marginTop="16dp"
         android:background="#EEFFFFFF"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="8dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:text="@string/map_loading"
         android:textColor="#202124"
         android:textSize="14sp" />
