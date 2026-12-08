@@ -5,14 +5,28 @@ AirRadius is an Android app for viewing a map, drawing custom geographical zones
 ## Current milestone: v0.1 foundation
 
 - Native Android app written in Kotlin.
-- MapLibre Native for Android with OpenFreeMap's Liberty style.
+- MapLibre Native for Android (`13.8.0`).
+- OpenFreeMap Liberty style for the initial map.
 - Domain-level geographic points and polygon validation kept independent of the map SDK.
+- Versioned JSON storage in the app's private files directory.
 - Minimum Android version: Android 6.0 (API 23).
 - Package name: `com.airradius.app`.
 
-## Build
+## Build locally
 
-The Gradle project is being scaffolded. The Gradle Wrapper will be added before the first automated APK build.
+Use JDK 17 and the committed Gradle Wrapper:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+The debug APK is generated at:
+
+`app/build/outputs/apk/debug/app-debug.apk`
+
+## Automated build
+
+GitHub Actions runs unit tests and builds a debug APK on pushes to `main`, pull requests targeting `main`, or manual workflow dispatch. The APK is uploaded as a workflow artifact.
 
 ## Map data and attribution
 
@@ -24,3 +38,11 @@ The app currently uses the OpenFreeMap Liberty style. Map tiles and style data a
 - Store coordinates internally as latitude/longitude; convert explicitly at the map/GeoJSON boundary.
 - Validate polygons before saving or using them.
 - Never commit signing keys, passwords, or local machine configuration.
+
+## Not implemented yet
+
+- Drawing and editing zones on the map.
+- Saving and reloading zones through the UI.
+- Aircraft data integration.
+- Zone-entry alerts and background monitoring.
+- Persistent release/debug signing configuration for repeat APK upgrades.
