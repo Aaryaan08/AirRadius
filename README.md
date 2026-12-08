@@ -5,7 +5,7 @@ AirRadius is an Android app for viewing a map, drawing custom geographical zones
 ## Current milestone: v0.1 foundation
 
 - Native Android app written in Kotlin.
-- MapLibre Native for Android (`13.8.0`).
+- MapLibre Native for Android (`13.8.0`, OpenGL ES backend for broad device compatibility).
 - OpenFreeMap Liberty style for the initial map.
 - Domain-level geographic points and polygon validation kept independent of the map SDK.
 - Versioned JSON storage in the app's private files directory.
