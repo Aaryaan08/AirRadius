@@ -56,8 +56,7 @@ class MapScreen(
             readyMap.setStyle(Style.Builder().fromUri(MapConfiguration.STYLE_URL)) {
                 statusView.text = "Map ready · looking for aircraft…"
                 readyMap.setOnMarkerClickListener { marker ->
-                    aircraftPanel.visibility = View.VISIBLE
-                    aircraftPanel.text = "FLIGHT DETAILS\n${marker.title ?: "Unknown aircraft"}\n\n${marker.snippet ?: "Flight details unavailable"}"
+                    showAircraftInfo(marker.title ?: "Unknown aircraft", marker.snippet ?: "")
                     true
                 }
                 onReady()
@@ -171,6 +170,37 @@ class MapScreen(
         }
     }
 
+    private fun showAircraftInfo(title: String, details: String) {
+        aircraftPanel.visibility = View.VISIBLE
+        aircraftPanel.text = "FLIGHT DETAILS\\n$title\\n\\n$details\\n\\nAirline: looking up…\\nRoute: looking up…"
+        if (title.isBlank() || title == "Unknown aircraft") return
+        network.execute {
+            try {
+                val encoded = URLEncoder.encode(title.trim(), "UTF-8")
+                val response = requestAircraft("https://api.adsbdb.com/v0/callsign/$encoded")
+                val route = response.optJSONObject("response")?.optJSONObject("flightroute")
+                val airline = route?.optJSONObject("airline")?.optString("name", "").orEmpty()
+                val origin = route?.optJSONObject("origin")
+                val destination = route?.optJSONObject("destination")
+                val from = origin?.optString("municipality", "").orEmpty().ifBlank { origin?.optString("name", "").orEmpty() }
+                val to = destination?.optString("municipality", "").orEmpty().ifBlank { destination?.optString("name", "").orEmpty() }
+                val routeText = if (from.isNotBlank() && to.isNotBlank()) "$from → $to" else "Not listed in flight database"
+                mainHandler.post {
+                    if (aircraftPanel.visibility == View.VISIBLE) {
+                        aircraftPanel.text = aircraftPanel.text.toString()
+                            .replace("Airline: looking up…", "Airline: " + airline.ifBlank { "Unknown" })
+                            .replace("Route: looking up…", "Route: " + routeText)
+                    }
+                }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    if (aircraftPanel.visibility == View.VISIBLE) aircraftPanel.text = aircraftPanel.text.toString()
+                        .replace("Airline: looking up…", "Airline: unavailable")
+                        .replace("Route: looking up…", "Route: unavailable")
+                }
+            }
+        }
+    }
     private fun requestAircraft(endpoint: String): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
