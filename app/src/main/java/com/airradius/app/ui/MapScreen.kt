@@ -86,21 +86,20 @@ class MapScreen(
             try {
                 val lat = centre.latitude
                 val lon = centre.longitude
-                val url = URL("https://api.adsb.lol/v2/point/$lat/$lon/$SEARCH_RADIUS_NM")
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 12000
-                    readTimeout = 12000
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "AirRadius-Android/0.2 (live aircraft map)")
+                val primaryUrl = "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$SEARCH_RADIUS_NM"
+                val backupUrl = "https://api.adsb.lol/v2/point/$lat/$lon/$SEARCH_RADIUS_NM"
+                var source = "adsb.fi"
+                var root: JSONObject
+                try {
+                    root = requestAircraft(primaryUrl)
+                    if ((root.optJSONArray("ac")?.length() ?: 0) == 0) {
+                        source = "adsb.lol backup"
+                        root = requestAircraft(backupUrl)
+                    }
+                } catch (primaryError: Exception) {
+                    source = "adsb.lol backup"
+                    root = requestAircraft(backupUrl)
                 }
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    if (code == 429) throw IllegalStateException("Flight-data rate limit reached; wait before retrying")
-                    throw IllegalStateException("Flight data service returned HTTP $code")
-                }
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                val root = JSONObject(body)
                 val aircraft = root.optJSONArray("ac")
                 val parsed = mutableListOf<AircraftMarker>()
                 if (aircraft != null) {
@@ -151,7 +150,7 @@ class MapScreen(
                         )
                         markers += marker
                     }
-                    statusView.text = "Live aircraft: ${parsed.size} · updates every 15 sec"
+                    statusView.text = "Live aircraft: ${parsed.size} · $source · 15 sec"
                 }
             } catch (error: Exception) {
                 mainHandler.post {
@@ -161,6 +160,27 @@ class MapScreen(
             } finally {
                 connection?.disconnect()
             }
+        }
+    }
+
+    private fun requestAircraft(endpoint: String): JSONObject {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12000
+            readTimeout = 12000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "AirRadius-Android/0.3 (live aircraft map; adsb.fi attribution)")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                if (code == 429) throw IllegalStateException("Flight-data rate limit reached; wait before retrying")
+                throw IllegalStateException("Flight data service returned HTTP $code")
+            }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
         }
     }
 
