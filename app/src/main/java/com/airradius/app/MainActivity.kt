@@ -18,7 +18,7 @@ class MainActivity : AppCompatActivity() {
 
         mapView = findViewById(R.id.mapView)
         mapView.onCreate(savedInstanceState)
-        mapScreen = MapScreen(mapView, findViewById<TextView>(R.id.mapStatus))
+        mapScreen = MapScreen(mapView, findViewById<TextView>(R.id.mapStatus), findViewById<TextView>(R.id.aircraftPanel))
         mapScreen.loadMap()
     }
 
