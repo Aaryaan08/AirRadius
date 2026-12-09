@@ -16,12 +16,23 @@
         android:layout_marginTop="16dp"
         android:background="#EEFFFFFF"
         android:elevation="6dp"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp"
+        android:padding="10dp"
         android:text="@string/map_loading"
         android:textColor="#202124"
         android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/aircraftPanel"
+        android:layout_width="280dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="10dp"
+        android:background="#EE17232F"
+        android:elevation="12dp"
+        android:padding="16dp"
+        android:textColor="#FFFFFFFF"
+        android:textSize="14sp"
+        android:lineSpacingExtra="4dp"
+        android:visibility="gone" />
 
 </FrameLayout>
