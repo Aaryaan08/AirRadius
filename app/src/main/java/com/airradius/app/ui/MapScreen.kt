@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
+import android.view.View
+import java.net.URLEncoder
 import org.json.JSONObject
 import org.maplibre.android.annotations.Icon
 import org.maplibre.android.annotations.IconFactory
@@ -29,7 +31,8 @@ import kotlin.math.roundToInt
  */
 class MapScreen(
     private val mapView: MapView,
-    private val statusView: TextView
+    private val statusView: TextView,
+    private val aircraftPanel: TextView
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
@@ -52,6 +55,11 @@ class MapScreen(
             map = readyMap
             readyMap.setStyle(Style.Builder().fromUri(MapConfiguration.STYLE_URL)) {
                 statusView.text = "Map ready · looking for aircraft…"
+                readyMap.setOnMarkerClickListener { marker ->
+                    aircraftPanel.visibility = View.VISIBLE
+                    aircraftPanel.text = "FLIGHT DETAILS\n${marker.title ?: "Unknown aircraft"}\n\n${marker.snippet ?: "Flight details unavailable"}"
+                    true
+                }
                 onReady()
                 start()
             }
