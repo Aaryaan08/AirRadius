@@ -98,7 +98,7 @@ class MapScreen(
                 val lat = centre.latitude
                 val lon = centre.longitude
                 val primaryUrl = "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$searchRadius"
-                val backupUrl = "https://api.adsb.lol/v2/point/$lat/$lon/$SEARCH_RADIUS_NM"
+                val backupUrl = "https://api.adsb.lol/v2/point/$lat/$lon/$searchRadius"
                 var source = "adsb.fi"
                 var root: JSONObject
                 try {
