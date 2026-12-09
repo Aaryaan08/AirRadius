@@ -1,7 +1,6 @@
 package com.airradius.app
 
 import android.os.Bundle
-import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.airradius.app.ui.MapScreen
@@ -10,6 +9,7 @@ import org.maplibre.android.maps.MapView
 
 class MainActivity : AppCompatActivity() {
     private lateinit var mapView: MapView
+    private lateinit var mapScreen: MapScreen
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -18,15 +18,14 @@ class MainActivity : AppCompatActivity() {
 
         mapView = findViewById(R.id.mapView)
         mapView.onCreate(savedInstanceState)
-
-        MapScreen(mapView).loadMap {
-            findViewById<TextView>(R.id.mapStatus).visibility = View.GONE
-        }
+        mapScreen = MapScreen(mapView, findViewById<TextView>(R.id.mapStatus))
+        mapScreen.loadMap()
     }
 
     override fun onStart() {
         super.onStart()
         if (::mapView.isInitialized) mapView.onStart()
+        if (::mapScreen.isInitialized) mapScreen.start()
     }
 
     override fun onResume() {
@@ -40,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        if (::mapScreen.isInitialized) mapScreen.stop()
         if (::mapView.isInitialized) mapView.onStop()
         super.onStop()
     }
