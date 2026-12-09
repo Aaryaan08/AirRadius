@@ -15,6 +15,8 @@ import org.maplibre.android.annotations.Icon
 import org.maplibre.android.annotations.IconFactory
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -38,6 +40,7 @@ class MapScreen(
     private val network = Executors.newSingleThreadExecutor()
     private var map: MapLibreMap? = null
     private val markers = mutableListOf<Marker>()
+    private var selectedRouteLine: Polyline? = null
     private val iconCache = mutableMapOf<String, Icon>()
     private var running = false
     private var requestInFlight = false
@@ -56,7 +59,7 @@ class MapScreen(
             readyMap.setStyle(Style.Builder().fromUri(MapConfiguration.STYLE_URL)) {
                 statusView.text = "Map ready · looking for aircraft…"
                 readyMap.setOnMarkerClickListener { marker ->
-                    showAircraftInfo(marker.title ?: "Unknown aircraft", marker.snippet ?: "")
+                    showAircraftInfo(marker.title ?: "Unknown aircraft", marker.snippet ?: "", marker.position)
                     true
                 }
                 onReady()
@@ -85,15 +88,16 @@ class MapScreen(
         val currentMap = map ?: return
         if (requestInFlight) return
         val centre = currentMap.cameraPosition.target ?: return
+        val searchRadius = radiusForZoom(currentMap.cameraPosition.zoom)
         requestInFlight = true
-        statusView.post { statusView.text = "Searching within 50 nautical miles…" }
+        statusView.post { statusView.text = "Searching within $searchRadius nautical miles…" }
 
         network.execute {
             var connection: HttpURLConnection? = null
             try {
                 val lat = centre.latitude
                 val lon = centre.longitude
-                val primaryUrl = "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$SEARCH_RADIUS_NM"
+                val primaryUrl = "https://opendata.adsb.fi/api/v3/lat/$lat/lon/$lon/dist/$searchRadius"
                 val backupUrl = "https://api.adsb.lol/v2/point/$lat/$lon/$SEARCH_RADIUS_NM"
                 var source = "adsb.fi"
                 var root: JSONObject
@@ -157,7 +161,7 @@ class MapScreen(
                         )
                         markers += marker
                     }
-                    statusView.text = "Live aircraft: ${parsed.size} · $source · 15 sec"
+                    statusView.text = "Live aircraft: ${parsed.size} · $source · ${searchRadius} NM · 15 sec"
                 }
             } catch (error: Exception) {
                 mainHandler.post {
@@ -170,7 +174,9 @@ class MapScreen(
         }
     }
 
-    private fun showAircraftInfo(title: String, details: String) {
+    private fun showAircraftInfo(title: String, details: String, aircraftPosition: LatLng) {
+        selectedRouteLine?.let { map?.removePolyline(it) }
+        selectedRouteLine = null
         aircraftPanel.visibility = View.VISIBLE
         aircraftPanel.text = "FLIGHT DETAILS\\n$title\\n\\n$details\\n\\nAirline: looking up…\\nRoute: looking up…"
         if (title.isBlank() || title == "Unknown aircraft") return
@@ -185,11 +191,30 @@ class MapScreen(
                 val from = origin?.optString("municipality", "").orEmpty().ifBlank { origin?.optString("name", "").orEmpty() }
                 val to = destination?.optString("municipality", "").orEmpty().ifBlank { destination?.optString("name", "").orEmpty() }
                 val routeText = if (from.isNotBlank() && to.isNotBlank()) "$from → $to" else "Not listed in flight database"
+                val routePoints = mutableListOf<LatLng>()
+                fun addAirportPoint(airport: JSONObject?) {
+                    if (airport == null) return
+                    val lat = airport.optDouble("latitude", Double.NaN)
+                    val lon = airport.optDouble("longitude", Double.NaN)
+                    if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                        routePoints += LatLng(lat, lon)
+                    }
+                }
+                addAirportPoint(origin)
+                addAirportPoint(route?.optJSONObject("midpoint"))
+                addAirportPoint(destination)
                 mainHandler.post {
                     if (aircraftPanel.visibility == View.VISIBLE) {
                         aircraftPanel.text = aircraftPanel.text.toString()
                             .replace("Airline: looking up…", "Airline: " + airline.ifBlank { "Unknown" })
                             .replace("Route: looking up…", "Route: " + routeText)
+                        if (routePoints.size >= 2) {
+                            val options = PolylineOptions()
+                                .color(Color.rgb(40, 160, 255))
+                                .width(4f)
+                            routePoints.forEach { options.add(it) }
+                            selectedRouteLine = map?.addPolyline(options)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -201,6 +226,14 @@ class MapScreen(
             }
         }
     }
+    private fun radiusForZoom(zoom: Double): Int = when {
+        zoom >= 9.0 -> 50
+        zoom >= 8.0 -> 75
+        zoom >= 7.0 -> 100
+        zoom >= 6.0 -> 150
+        else -> 250
+    }
+
     private fun requestAircraft(endpoint: String): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -329,7 +362,6 @@ class MapScreen(
     )
 
     companion object {
-        private const val SEARCH_RADIUS_NM = 50
         private const val REFRESH_INTERVAL_MS = 15_000L
     }
 }
