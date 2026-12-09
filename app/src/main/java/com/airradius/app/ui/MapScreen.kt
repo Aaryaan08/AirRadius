@@ -1,15 +1,22 @@
 package com.airradius.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
 import org.json.JSONObject
+import org.maplibre.android.annotations.Icon
+import org.maplibre.android.annotations.IconFactory
+import org.maplibre.android.annotations.Marker
+import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
-import org.maplibre.android.annotations.Marker
-import org.maplibre.android.annotations.MarkerOptions
 import com.airradius.app.map.MapConfiguration
 import java.net.HttpURLConnection
 import java.net.URL
@@ -17,8 +24,8 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
- * Map UI adapter with a lightweight live ADS-B aircraft overlay.
- * Aircraft are queried around the current map centre; no device location is required.
+ * Live aircraft overlay. Aircraft silhouettes are original, type-specific icons
+ * rotated to the reported track. No Flightradar24 artwork or assets are copied.
  */
 class MapScreen(
     private val mapView: MapView,
@@ -28,7 +35,9 @@ class MapScreen(
     private val network = Executors.newSingleThreadExecutor()
     private var map: MapLibreMap? = null
     private val markers = mutableListOf<Marker>()
+    private val iconCache = mutableMapOf<String, Icon>()
     private var running = false
+    private var requestInFlight = false
 
     private val refreshTask = object : Runnable {
         override fun run() {
@@ -67,7 +76,9 @@ class MapScreen(
 
     private fun refreshAircraft() {
         val currentMap = map ?: return
+        if (requestInFlight) return
         val centre = currentMap.cameraPosition.target ?: return
+        requestInFlight = true
         statusView.post { statusView.text = "Searching within 50 nautical miles…" }
 
         network.execute {
@@ -81,10 +92,13 @@ class MapScreen(
                     connectTimeout = 12000
                     readTimeout = 12000
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("User-Agent", "AirRadius-Android/0.1 (live aircraft map)")
+                    setRequestProperty("User-Agent", "AirRadius-Android/0.2 (live aircraft map)")
                 }
                 val code = connection.responseCode
-                if (code !in 200..299) throw IllegalStateException("Flight data service returned HTTP $code")
+                if (code !in 200..299) {
+                    if (code == 429) throw IllegalStateException("Flight-data rate limit reached; wait before retrying")
+                    throw IllegalStateException("Flight data service returned HTTP $code")
+                }
                 val body = connection.inputStream.bufferedReader().use { it.readText() }
                 val root = JSONObject(body)
                 val aircraft = root.optJSONArray("ac")
@@ -102,8 +116,9 @@ class MapScreen(
                             else -> "Altitude unavailable"
                         }
                         val speed = if (item.has("gs")) "${item.optDouble("gs").roundToInt()} kt" else "Speed unavailable"
-                        val heading = if (item.has("track")) "${item.optDouble("track").roundToInt()}°" else "Heading unavailable"
-                        val type = item.optString("t", "")
+                        val track = if (item.has("track")) item.optDouble("track").toFloat() else 0f
+                        val heading = if (item.has("track")) "${track.roundToInt()}°" else "Heading unavailable"
+                        val type = item.optString("t", "").uppercase()
                         val registration = item.optString("r", "")
                         val details = listOfNotNull(
                             altitude,
@@ -115,11 +130,14 @@ class MapScreen(
                         parsed += AircraftMarker(
                             LatLng(item.getDouble("lat"), item.getDouble("lon")),
                             flight,
-                            details
+                            details,
+                            type,
+                            track
                         )
                     }
                 }
                 mainHandler.post {
+                    requestInFlight = false
                     if (!running || map !== currentMap) return@post
                     markers.toList().forEach { currentMap.removeMarker(it) }
                     markers.clear()
@@ -129,13 +147,15 @@ class MapScreen(
                                 .position(aircraftMarker.position)
                                 .title(aircraftMarker.title)
                                 .snippet(aircraftMarker.details)
+                                .icon(aircraftIcon(aircraftMarker.type, aircraftMarker.track))
                         )
                         markers += marker
                     }
-                    statusView.text = "Live aircraft: ${parsed.size} · refreshes every 30 sec"
+                    statusView.text = "Live aircraft: ${parsed.size} · updates every 15 sec"
                 }
             } catch (error: Exception) {
                 mainHandler.post {
+                    requestInFlight = false
                     if (running) statusView.text = "Flight data unavailable · ${error.message ?: "try again"}"
                 }
             } finally {
@@ -144,14 +164,114 @@ class MapScreen(
         }
     }
 
+    /** Create an original white aircraft silhouette with a dark edge, facing north before rotation. */
+    private fun aircraftIcon(type: String, track: Float): Icon {
+        val category = aircraftCategory(type)
+        val headingStep = (track.roundToInt() / 15) * 15
+        val cacheKey = "$category:$headingStep"
+        return iconCache.getOrPut(cacheKey) {
+            val bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.translate(36f, 36f)
+            canvas.rotate(headingStep.toFloat())
+
+            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(85, 0, 0, 0)
+                style = Paint.Style.FILL
+            }
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(35, 48, 60)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.8f
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            val plane = buildAircraftPath(category)
+            canvas.save()
+            canvas.translate(1.5f, 2.5f)
+            canvas.drawPath(plane, shadow)
+            canvas.restore()
+            canvas.drawPath(plane, fill)
+            canvas.drawPath(plane, outline)
+            IconFactory.getInstance(mapView.context).fromBitmap(bitmap)
+        }
+    }
+
+    private fun aircraftCategory(type: String): String {
+        if (type.isBlank()) return "jet"
+        return when {
+            type.startsWith("H") || type.contains("HELI") -> "helicopter"
+            type.startsWith("C") && (type.contains("208") || type.contains("AT") || type.contains("PC")) -> "turboprop"
+            type.startsWith("DHC") || type.startsWith("ATR") || type.startsWith("BE") ||
+                type.startsWith("SF") || type.startsWith("DH") -> "turboprop"
+            type.startsWith("A38") || type.startsWith("A34") || type.startsWith("B74") ||
+                type.startsWith("B77") || type.startsWith("B78") || type.startsWith("A33") ||
+                type.startsWith("A35") || type.startsWith("A30") -> "widebody"
+            else -> "jet"
+        }
+    }
+
+    private fun buildAircraftPath(category: String): Path {
+        val p = Path()
+        // All silhouettes point toward the top of the icon. Heading rotates the complete symbol.
+        if (category == "helicopter") {
+            p.moveTo(0f, -27f); p.lineTo(3.5f, -4f); p.lineTo(3f, 12f)
+            p.lineTo(12f, 17f); p.lineTo(12f, 20f); p.lineTo(2f, 18f)
+            p.lineTo(2f, 25f); p.lineTo(7f, 27f); p.lineTo(7f, 29f)
+            p.lineTo(-7f, 29f); p.lineTo(-7f, 27f); p.lineTo(-2f, 25f)
+            p.lineTo(-2f, 18f); p.lineTo(-12f, 20f); p.lineTo(-12f, 17f)
+            p.lineTo(-3f, 12f); p.lineTo(-3.5f, -4f); p.close()
+            p.moveTo(-24f, -7f); p.lineTo(24f, -7f)
+            p.moveTo(0f, -11f); p.lineTo(0f, -3f)
+            p.moveTo(-15f, 18f); p.lineTo(15f, 18f)
+        } else {
+            val wide = category == "widebody"
+            val wing = if (wide) 29f else 25f
+            val tip = if (wide) 22f else 18f
+            p.moveTo(0f, -30f)
+            p.cubicTo(3f, -29f, 4f, -23f, 4f, -17f)
+            p.lineTo(5f, -7f)
+            p.lineTo(wing, 5f)
+            p.lineTo(wing, 9f)
+            p.lineTo(5f, 4f)
+            p.lineTo(4f, 18f)
+            p.lineTo(tip, 24f)
+            p.lineTo(tip, 27f)
+            p.lineTo(2f, 23f)
+            p.lineTo(0f, 28f)
+            p.lineTo(-2f, 23f)
+            p.lineTo(-tip, 27f)
+            p.lineTo(-tip, 24f)
+            p.lineTo(-4f, 18f)
+            p.lineTo(-5f, 4f)
+            p.lineTo(-wing, 9f)
+            p.lineTo(-wing, 5f)
+            p.lineTo(-5f, -7f)
+            p.lineTo(-4f, -17f)
+            p.cubicTo(-4f, -23f, -3f, -29f, 0f, -30f)
+            p.close()
+            if (category == "turboprop") {
+                p.moveTo(-24f, 5f); p.lineTo(-18f, 5f)
+                p.moveTo(18f, 5f); p.lineTo(24f, 5f)
+            }
+        }
+        return p
+    }
+
     private data class AircraftMarker(
         val position: LatLng,
         val title: String,
-        val details: String
+        val details: String,
+        val type: String,
+        val track: Float
     )
 
     companion object {
         private const val SEARCH_RADIUS_NM = 50
-        private const val REFRESH_INTERVAL_MS = 30_000L
+        private const val REFRESH_INTERVAL_MS = 15_000L
     }
 }
